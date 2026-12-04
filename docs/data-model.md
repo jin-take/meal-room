@@ -91,6 +91,7 @@ S3キーは`rooms/{roomId}.json`です。ローカルストレージモードで
 - `hostMemberId`: Room作成者のメンバーID
 - `createdAt`: ISO 8601形式の作成日時
 - `settings.mealSlots`: 朝・昼・夜の献立枠を表示するかを保持する任意設定。省略時は全枠を有効として扱う。
+- `settings.mealPeopleEnabled`: 献立ごとの人数設定を有効にする任意設定。省略時は無効として扱い、ホストのみ変更できる。
 
 ### Member
 
@@ -115,6 +116,7 @@ S3キーは`rooms/{roomId}.json`です。ローカルストレージモードで
 - `date`: `yyyy-MM-dd`形式の日付
 - `slot`: `breakfast`、`lunch`、`dinner`のいずれか
 - `recipeId`: `recipes[].id`への参照
+- `peopleCount`: Roomのメンバー数まで選べる食事人数。任意フィールドで、省略時は1人として表示する。
 
 クライアントは`date + slot`を一意として扱い、同じ枠を更新する前に既存項目を除去します。データ形式自体に一意制約はありません。
 
