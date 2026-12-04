@@ -26,6 +26,15 @@
 .setting-week-start b { color: var(--gray-900); font-size: 14px; }
 .setting-week-start small { color: var(--gray-500); font-size: 12px; line-height: 1.6; }
 .setting-week-start select { min-height: 42px; }
+.setting-meal-people { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding-top: 18px; border-top: 1px solid var(--gray-100); }
+.setting-meal-people > span { display: grid; gap: 3px; }
+.setting-meal-people b { color: var(--gray-900); font-size: 14px; }
+.setting-meal-people small { color: var(--gray-500); font-size: 12px; line-height: 1.6; }
+.setting-meal-people input { width: 46px; min-height: 26px; accent-color: var(--brand); box-shadow: none; }
+.meal-slot { grid-template-columns: 28px minmax(0, 1fr) auto; }
+.meal-people-count { display: flex; align-items: center; gap: 5px; color: var(--gray-500); font-size: 12px; white-space: nowrap; }
+.meal-people-count select { width: auto; min-height: 38px; padding: 6px 8px; background: #fff; border-radius: 8px; font-size: 12px; }
+.meal-slot .recipe-link { grid-column: 2 / -1; }
 .members > div { grid-template-columns: auto minmax(0, 1fr) auto; }
 .member-remove { display: inline-flex; align-items: center; gap: 5px; min-height: 36px; padding: 7px 10px; color: var(--danger); background: var(--danger-soft); border: 0; border-radius: 8px; font-size: 12px; font-weight: 700; }
 .member-remove:hover { background: #fee4e2; }
