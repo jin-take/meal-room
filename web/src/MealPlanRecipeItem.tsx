@@ -7,6 +7,7 @@ type MealPlanRecipeItemProps = {
   onSelect?: () => void;
   selectAriaLabel?: string;
   expanded?: boolean;
+  showRecipeLink?: boolean;
 };
 
 function safeUrl(value: string) {
@@ -18,7 +19,7 @@ function safeUrl(value: string) {
   }
 }
 
-export function MealPlanRecipeItem({ recipe, variant, onSelect, selectAriaLabel, expanded }: MealPlanRecipeItemProps) {
+export function MealPlanRecipeItem({ recipe, variant, onSelect, selectAriaLabel, expanded, showRecipeLink = true }: MealPlanRecipeItemProps) {
   const recipeUrl = recipe ? safeUrl(recipe.url) : '';
 
   return <div className={`meal-plan-recipe-item ${variant}`}>
@@ -37,6 +38,6 @@ export function MealPlanRecipeItem({ recipe, variant, onSelect, selectAriaLabel,
     ) : (
       <span className="meal-plan-recipe-name">{recipe?.name || '未定'}</span>
     )}
-    {recipeUrl && <a className="recipe-link" href={recipeUrl} target="_blank" rel="noreferrer" aria-label={`${recipe?.name}のレシピURLを開く`}><ExternalLink size={14}/>レシピを見る</a>}
+    {showRecipeLink && recipeUrl && <a className="recipe-link" href={recipeUrl} target="_blank" rel="noreferrer" aria-label={`${recipe?.name}のレシピURLを開く`}><ExternalLink size={14}/>レシピを見る</a>}
   </div>;
 }

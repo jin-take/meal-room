@@ -31,12 +31,11 @@ export function mealPlanRecipeItemPlugin(): Plugin {
 
       next = replaceRequired(
         next,
-        "<button type=\"button\" className={recipe?'meal-picker-trigger selected':'meal-picker-trigger'} onClick={()=>setPicker({date:key,slot})} aria-label={`${dayLabel}・${slotLabels[slot]}のレシピを選ぶ。現在は${recipe?.name||'未定'}`} aria-haspopup=\"dialog\" aria-expanded={open}><span>{recipe?.name||'未定'}</span><Search size={15}/></button>{recipeUrl&&<a className=\"recipe-link\" href={recipeUrl} target=\"_blank\" rel=\"noreferrer\" aria-label={`${recipe?.name}のレシピURLを開く`}><ExternalLink size={14}/>レシピを見る</a>}",
-        "<MealPlanRecipeItem recipe={recipe} variant=\"calendar\" onSelect={()=>setPicker({date:key,slot})} selectAriaLabel={`${dayLabel}・${slotLabels[slot]}のレシピを選ぶ。現在は${recipe?.name||'未定'}`} expanded={open}/>",
+        "<button type=\"button\" className={recipe?'meal-picker-trigger selected':'meal-picker-trigger'} onClick={()=>setPicker({date:key,slot})} aria-label={`${dayLabel}・${slotLabels[slot]}のレシピを選ぶ。現在は${recipe?.name||'未定'}`} aria-haspopup=\"dialog\" aria-expanded={open}><span>{recipe?.name||'未定'}</span><Search size={15}/></button>",
+        "<MealPlanRecipeItem recipe={recipe} variant=\"calendar\" onSelect={()=>setPicker({date:key,slot})} selectAriaLabel={`${dayLabel}・${slotLabels[slot]}のレシピを選ぶ。現在は${recipe?.name||'未定'}`} expanded={open} showRecipeLink={false}/>",
         'replace calendar recipe display',
       );
 
-      next = next.replace("const recipeUrl=recipe?safeRecipeUrl(recipe.url):'';", '');
       return { code: next, map: null };
     },
   };
