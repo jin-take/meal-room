@@ -44,7 +44,7 @@ AWSのGitHub ActionsデプロイWorkflowは削除済みで、再デプロイは�
 
 - `backend/cloudflare/`にFirebaseトークン検証、D1スキーマ、基本Room APIがあります。
 - WebクライアントにはWorker API + Firebase Googleログインの任意接続を追加済み。`VITE_API_BASE_URL`が空なら現行AWS経路を維持する。
-- Firebase開発プロジェクトとWebアプリを作成した。Googleプロバイダと`localhost`のAuthorized domain設定は未完了。
+- Firebaseプロジェクト`meal-room`の既存Webアプリ`meal-room-web`を選択し、Web設定をローカルに反映した。Googleプロバイダと`localhost`のAuthorized domain設定は未完了。
 - Worker APIは未デプロイ。Cloudflare認証、D1開発DB、ステージングデプロイとFirebase接続確認が残る。
 - 本番用Cloudflare/Firebaseの独自ドメイン設定はまだない。
 
