@@ -1,0 +1,13 @@
+name = "meal-room-api"
+main = "src/index.ts"
+compatibility_date = "2026-12-20"
+
+[vars]
+# Set this to the Firebase project ID for the environment.
+FIREBASE_PROJECT_ID = "replace-with-firebase-project-id"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "meal-room"
+database_id = "replace-with-d1-database-id"
+migrations_dir = "migrations"
