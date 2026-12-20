@@ -4,7 +4,7 @@
 
 AWSのS3・CloudFrontへのGitHub Actionsデプロイは停止済みです。`deploy-web.yml`は削除してあり、Webの変更を`main`へマージしてもAWSへCDされません。AWS上の既存サイトとデータはまだ稼働中で、移行が済むまで削除しません。
 
-現行Webクライアントは引き続きS3/CloudFrontのRoom JSONを使います。Cloudflare Workers/D1 APIはFirebase AuthenticationのIDトークンを検証しますが、Webクライアントとの接続とデータ移行は未完了です。現時点でAWS配信を停止すると利用者がWebを使えなくなるため、停止は切替完了後に行います。
+現行Webクライアントは既定ではS3/CloudFrontのRoom JSONを使います。`VITE_API_BASE_URL`とFirebase Web設定を指定すると、Googleログイン後にCloudflare Worker APIへ接続する開発経路が使えます。Worker API接続とデータ移行は未完了です。AWS配信はRoom切替完了まで稼働させます。
 
 ## 目標構成
 

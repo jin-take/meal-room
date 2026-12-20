@@ -43,9 +43,10 @@ AWSのGitHub ActionsデプロイWorkflowは削除済みで、再デプロイは�
 ## 現在のコード状態
 
 - `backend/cloudflare/`にFirebaseトークン検証、D1スキーマ、基本Room APIがあります。
-- WebクライアントはまだAWS S3/CloudFrontを利用しており、Worker APIには接続されていません。
-- `wrangler.toml`、Firebaseプロジェクト、Cloudflareリソースはプレースホルダーのままです。
-- 本番用Cloudflare/FirebaseのSecretsや独自ドメイン設定はまだありません。
+- WebクライアントにはWorker API + Firebase Googleログインの任意接続を追加済み。`VITE_API_BASE_URL`が空なら現行AWS経路を維持する。
+- Firebase開発プロジェクトとWebアプリを作成した。Googleプロバイダと`localhost`のAuthorized domain設定は未完了。
+- Worker APIは未デプロイ。Cloudflare認証、D1開発DB、ステージングデプロイとFirebase接続確認が残る。
+- 本番用Cloudflare/Firebaseの独自ドメイン設定はまだない。
 
 ## 先に完了させる項目
 

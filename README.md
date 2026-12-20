@@ -250,13 +250,18 @@ npm ci
 npm run dev
 ```
 
-`VITE_CLOUDFRONT_BASE_URL`が未設定または空の場合は、Roomをブラウザのローカルストレージへ保存します。CloudFront上の共有データを使用する場合は、`web/.env`へ次を設定してから起動またはビルドします。
+`VITE_API_BASE_URL`が設定されている場合は、Firebase Googleログイン後にCloudflare Worker APIを使います。未設定の場合は従来のCloudFront/S3経路（またはCloudFront URLが未設定ならブラウザのローカルストレージ）を使います。Workerの開発環境は`web/.env.local`へ設定します。Firebase ConsoleでWebアプリを登録し、Googleプロバイダを有効にしてください。
 
 ```dotenv
-VITE_CLOUDFRONT_BASE_URL=https://dqtgmho40xu09.cloudfront.net
+VITE_API_BASE_URL=http://localhost:8787
+VITE_FIREBASE_API_KEY=
+VITE_FIREBASE_APP_ID=
+VITE_FIREBASE_AUTH_DOMAIN=
+VITE_FIREBASE_MESSAGING_SENDER_ID=
+VITE_FIREBASE_PROJECT_ID=
 ```
 
-環境変数はViteのビルド時に組み込まれます。変更後はWebを再ビルドしてください。
+FirebaseのWeb設定値はクライアント用設定です。サービスアカウント鍵やCloudflare APIトークンは設定しません。Firebase AuthenticationのAuthorized domainsに`localhost`を追加します。環境変数はViteのビルド時に組み込まれるため、変更後はWebを再起動または再ビルドしてください。
 
 ## 検証
 
