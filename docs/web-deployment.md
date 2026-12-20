@@ -1,74 +1,33 @@
-# React WebのS3・CloudFrontデプロイ
+# Web/APIデプロイ移行
 
-## 概要
+## 現在の状態
 
-`main`へReact Webの変更がマージされると、GitHub Actionsが`web/dist`をS3へ同期し、CloudFrontのキャッシュを無効化します。手動実行にも対応します。
+AWSのS3・CloudFrontへのGitHub Actionsデプロイは停止済みです。`deploy-web.yml`は削除してあり、Webの変更を`main`へマージしてもAWSへCDされません。AWS上の既存サイトとデータはまだ稼働中で、移行が済むまで削除しません。
 
-## GitHub設定
+現行Webクライアントは引き続きS3/CloudFrontのRoom JSONを使います。Cloudflare Workers/D1 APIはFirebase AuthenticationのIDトークンを検証しますが、Webクライアントとの接続とデータ移行は未完了です。現時点でAWS配信を停止すると利用者がWebを使えなくなるため、停止は切替完了後に行います。
 
-### Secret
+## 目標構成
 
-| 名前 | 内容 |
-| --- | --- |
-| `AWS_DEPLOY_ROLE_ARN` | GitHub ActionsがOIDCで引き受けるIAM Role ARN |
+- Cloudflare Pages: React Web配信
+- Cloudflare Workers: 認証済みAPI
+- Cloudflare D1: Roomデータとメンバーシップ
+- Firebase Authentication: GoogleログインとFirebase UID
+- Cloudflare DNS: `meal-room.link`のレコード管理
 
-### Variables
+環境ごとにCloudflare Worker、D1データベース、Firebaseプロジェクトを分けます。秘密値はGitHub Actions secretsまたはCloudflare secretsへ置き、FirebaseのWebクライアント設定と混同しません。
 
-| 名前 | 内容 |
-| --- | --- |
-| `AWS_REGION` | S3バケットを利用するAWSリージョン |
-| `WEB_S3_BUCKET` | Reactのビルド成果物を配置するS3バケット名 |
-| `CLOUDFRONT_DISTRIBUTION_ID` | 公開URLに紐づくCloudFront Distribution ID |
-| `VITE_CLOUDFRONT_BASE_URL` | WebアプリがRoom・Userデータの読み書きに使用するCloudFront URL |
+## 移行手順
 
-設定が不足している場合もReactのビルドは実行されますが、デプロイジョブは安全のためスキップされます。
+1. ステージング用FirebaseプロジェクトとCloudflareリソースを用意し、WorkerのD1マイグレーションを適用する。
+2. Reactの保存層をAPIアダプターへ切り替え、Firebase GoogleログインとWorkerのBearerトークン認証を接続する。
+3. S3 JSONを読み取り専用で取り込み、件数と主要フィールドをRoom単位で照合する。
+4. テストRoomから切り替えて同期、招待、競合、復元を確認する。
+5. 全Roomの切替とデータ照合、独自ドメイン切替を終えた後にAWSのWeb/APIリソースを停止・削除する。S3原本は合意済みの保管期間が終わるまで保持する。
 
-## AWS IAM Role
+## CI/CD
 
-長期アクセスキーは使用せず、GitHub Actions OIDCを使用します。信頼ポリシーでは、対象を`jin-take/meal-room`リポジトリへ限定してください。
+`.github/workflows/web-build.yml`はPRとブランチでWeb/Flutterのビルド検証を行います。AWSへのデプロイJobはありません。Cloudflare PagesとWorkersの本番デプロイは、環境・Secrets・データ移行手順が整うまで追加しません。
 
-Roleには最低限、次の権限が必要です。
+## AWSリソース削除の前提
 
-- 対象S3バケットの一覧取得
-- 対象S3バケット内オブジェクトの取得・作成・削除
-- 対象CloudFront DistributionのInvalidation作成・参照
-
-## 自動実行
-
-次のパスを変更したコミットが`main`へ入ると実行されます。
-
-- `web/**`
-- `.github/workflows/deploy-web.yml`
-- `.agents/skills/deploy-web-cloudfront/**`
-
-## 手動実行
-
-GitHubのActions画面から`Deploy Web to CloudFront`を選択し、`Run workflow`を実行します。
-
-## デプロイ処理
-
-1. Node.js 26.13.0を準備
-2. `npm ci`
-3. `VITE_CLOUDFRONT_BASE_URL`を設定して`npm run build`
-4. `web/dist`を一時Artifactへ保存
-5. GitHub OIDCでAWS Roleを引き受け
-6. `assets/`だけをS3へ削除同期
-7. アイコンと`index.html`を長期キャッシュなしで個別アップロード
-8. CloudFrontの`/*`をInvalidation
-9. Invalidation完了まで待機
-
-## キャッシュ方針
-
-Viteが生成するハッシュ付きファイルには1年間のimmutableキャッシュを設定します。`index.html`は常に新しいハッシュ付きファイルを参照できるよう、`no-cache`としてアップロードします。
-
-Roomデータとユーザーデータを同じバケットで保持しているため、`--delete`は`assets/`プレフィックス内だけで実行します。`rooms/`と`users/`はWebデプロイの同期・削除対象に含めません。
-
-## 確認
-
-```bash
-cd web
-npm ci
-npm run build
-```
-
-GitHub Actions完了後は、CloudFront URLを開き、対象の変更が表示されることを確認します。古い画面が残る場合は、Actions上でInvalidationが完了しているか確認してください。
+ローカルAWSアカウントが本番デプロイ先と一致することを確認し、削除対象のスタック、CloudFront、S3、API Gateway、Lambdaを一覧化します。Roomデータを含むS3はバックアップと復元を確認する前に削除しません。AWS削除の実施記録と復元期限を残します。

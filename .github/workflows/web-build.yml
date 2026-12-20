@@ -21,6 +21,7 @@ jobs:
     outputs:
       web: ${{ steps.filter.outputs.web }}
       flutter: ${{ steps.filter.outputs.flutter }}
+      worker: ${{ steps.filter.outputs.worker }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -35,6 +36,9 @@ jobs:
               - '.github/workflows/web-build.yml'
             flutter:
               - 'mobile/**'
+              - '.github/workflows/web-build.yml'
+            worker:
+              - 'backend/cloudflare/**'
               - '.github/workflows/web-build.yml'
 
   web:
@@ -95,6 +99,32 @@ jobs:
       - name: Run tests
         run: flutter test
 
+  worker:
+    name: Cloudflare Worker type-check
+    needs: changes
+    if: needs.changes.outputs.worker == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: backend/cloudflare
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26.13.0
+          cache: npm
+          cache-dependency-path: backend/cloudflare/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type-check Worker
+        run: npm run typecheck
+
   ci-result:
     name: CI result
     if: always()
@@ -102,6 +132,7 @@ jobs:
       - changes
       - web
       - flutter
+      - worker
     runs-on: ubuntu-latest
     steps:
       - name: Verify required jobs
@@ -109,14 +140,15 @@ jobs:
           CHANGES_RESULT: ${{ needs.changes.result }}
           WEB_RESULT: ${{ needs.web.result }}
           FLUTTER_RESULT: ${{ needs.flutter.result }}
+          WORKER_RESULT: ${{ needs.worker.result }}
         run: |
-          echo "changes=${CHANGES_RESULT} web=${WEB_RESULT} flutter=${FLUTTER_RESULT}"
+          echo "changes=${CHANGES_RESULT} web=${WEB_RESULT} flutter=${FLUTTER_RESULT} worker=${WORKER_RESULT}"
 
           if [[ "${CHANGES_RESULT}" != "success" ]]; then
             exit 1
           fi
 
-          for result in "${WEB_RESULT}" "${FLUTTER_RESULT}"; do
+          for result in "${WEB_RESULT}" "${FLUTTER_RESULT}" "${WORKER_RESULT}"; do
             if [[ "${result}" != "success" && "${result}" != "skipped" ]]; then
               exit 1
             fi

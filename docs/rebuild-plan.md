@@ -1,12 +1,12 @@
 # MealRoom 再構築計画
 
-更新日: 2026-11-08
+更新日: 2026-12-20
 
 ## 目的
 
 Web版を先に、既存利用者と既存データへの影響を抑えて段階的に再構築する。現在の公開サービスを止めず、新しいWeb体験とバックエンドを並行して用意し、検証済みのRoomから順次切り替えられるようにする。
 
-本書は現時点の計画と合意済み要件をまとめる。AWSアカウント上の実リソース、利用者数、トラフィック、データ量、請求額は未調査であり、基盤選定前に確認する。
+本書は現時点の計画と合意済み要件をまとめる。ローカルAWS認証は本番デプロイ先アカウントと一致せず、実リソース・全量データ・請求額の確認は未完了。本番アカウントの読み取り権限を用意して棚卸しする。
 
 ## 合意済み要件と優先度
 
@@ -14,12 +14,12 @@ Web版を先に、既存利用者と既存データへの影響を抑えて段�
 | --- | --- | --- |
 | 対象クライアント | 当面はWebを中心に機能と体験を作り込む。Flutter版の公開・再構築は今回の初期対象に含めない。 | 高 |
 | サービスページ | `home.meal-room.link`からWebアプリ`meal-room.link`を開始できるようにする。 | 高 |
-| バックエンド | クライアントからS3へ直接書き込む方式を段階的に置き換える。`api.meal-room.link/...`で公開し、GETとPOSTを基本にする。ECSは採用せず、Lambdaを第一候補にする。 | 高 |
-| データ基盤 | 現行S3データを保持し、MySQLを新しい業務データベースとして使用する。S3とMySQLの責務を分け、低コストな運用方式を選ぶ。 | 高 |
+| バックエンド | クライアントからS3へ直接書き込む方式を段階的に置き換える。Cloudflare Workersを`api.meal-room.link/...`で公開し、API経由でRoom単位の権限を確認する。 | 高 |
+| データ基盤 | Cloudflare D1を業務データベースとして使用する。現行S3データは移行元として保持し、新旧を無条件に二重書き込みしない。 | 高 |
 | Room構成 | ユーザーは複数Roomへ参加できる。レシピ、献立、買い物リストをRoom単位で分離し、Room所属をアクセス制御の基準にする。 | 高 |
 | 移行 | 全利用者・全Roomを一度に切り替えない。旧サービスを稼働させながら、Room単位などで段階移行し、照合と切り戻しを可能にする。 | 必須 |
 | 同期 | 手動同期と定期ポーリング中心の処理を見直す。更新の即時反映、競合検知、再接続、未送信変更の保護を設計する。 | 高 |
-| 認証 | 一般GmailとGoogle Workspaceに対応する「Googleでログイン」のみにする。Google OIDCのAuthorization Code + PKCEを使い、Google主体とMealRoom内部User UUIDを紐付ける。SAMLは使用しない。 | 必須 |
+| 認証 | Firebase AuthenticationのGoogleログインを使う。Firebase UIDを利用者の識別子とし、端末IDを認証・認可に使わない。SAMLは使用しない。 | 必須 |
 | 広告 | WebへのGoogle広告関連機能を検討する。広告出稿か広告掲載・収益化かを要件確定前に区別する。 | 低 |
 | CI/CD | GitHub ActionsでWebとバックエンドの基本CI/CDを整備する。デプロイ先を分けて段階リリースできるようにする。 | 高 |
 | ドキュメント | 現行仕様、移行先仕様、運用手順を同じ内容に揃え、変更時に更新する。 | 必須 |
@@ -30,7 +30,7 @@ Web版を先に、既存利用者と既存データへの影響を抑えて段�
 - WebはS3・CloudFront経由で静的配信され、Room JSON、ユーザー設定、Room索引も同じ配信経路からS3へ直接読み書きする。
 - Webの更新は3秒ごとのGETと画面フォーカス時のGET、および利用者が押す同期操作で行う。同期時は差分を統合するが、同時PUTを保存時に排他する仕組みはない。
 - `backend/template.yaml`にはAPI Gateway/Lambdaが定義され、`backend/src/handler.ts`には旧GET/POST/PUT APIがある。Webの`api.ts`はそれを利用していない。ECS・RDSの定義はリポジトリにない。
-- GitHub ActionsにはWebのビルド・テストとCloudFrontデプロイがある。バックエンドのCI/CDはない。
+- GitHub ActionsのAWS CloudFrontデプロイWorkflowは停止・削除済み。Web/FlutterのCIにCloudflare Workerの型チェックを追加した。Cloudflare本番デプロイは未設定。
 - 現行画面にはRoom、レシピ、献立、買い物リスト、同期、Room設定などがある。レシピ画面やRoom設定の一部はViteプラグインでビルド時に`App.tsx`を書き換えているため、再構築では機能を通常のソースコードへ統合する。
 - Flutterシェルは存在するが、今回の公開対象としてはWebを優先する。
 
@@ -43,9 +43,7 @@ Web版を先に、既存利用者と既存データへの影響を抑えて段�
 | Webアプリ | `meal-room.link` | `stg.meal-room.link` |
 | サービスページ | `home.meal-room.link` | `home-stg.meal-room.link` |
 | API | `api.meal-room.link` | `api-stg.meal-room.link` |
-| Google OIDC | `auth.meal-room.link` | `auth-stg.meal-room.link` |
-
-Googleログインの開始とコールバックは認証サブドメインで扱う。アクセストークン更新、ログアウト、`/me`を含む業務APIはAPIサブドメインで扱う。初期構築では障害情報用サブドメインを作成しない。
+Firebase AuthenticationのGoogleログインはWeb/Flutterクライアントから行い、業務APIにはFirebase IDトークンをBearerトークンとして送る。Workerはトークンを検証してFirebase UIDを得る。初期構築では認証専用サブドメインを作成しない。
 
 ## 移行方針
 
@@ -63,9 +61,9 @@ Googleログインの開始とコールバックは認証サブドメインで�
 | 段階 | 作業 | 完了条件 |
 | --- | --- | --- |
 | 0. 棚卸し | AWS実リソース、独自ドメイン/DNS、S3オブジェクト、Room件数、アクセス頻度、CloudFront/API費用、現在の利用機能を確認。現行データを読み取り専用でスナップショット化する。 | 移行対象一覧、データ量、復元手順、基準費用が記録される。 |
-| 1. 仕様・基盤決定 | Web導線、API境界、認証の段階、リアルタイム方式、MySQLの運用先、GET/POST契約、Room権限、広告要件を決定する。低負荷時の月額と増加時の費用を比較する。 | ADRまたは決定記録、API仕様、データ移行マッピング、費用見積もりがレビュー済み。 |
+| 1. 仕様・基盤決定 | Web導線、API境界、Firebase認証、D1スキーマ、リアルタイム方式、Room権限、広告要件を決定する。無料枠の上限と増加時の費用を確認する。 | ADRまたは決定記録、API仕様、データ移行マッピング、費用見積もりがレビュー済み。 |
 | 2. 新環境の土台 | 開発/ステージング/本番を分離し、GitHub Actions、IaC、シークレット管理、ログ・メトリクス・アラート、DBバックアップを設定する。 | Web/APIを本番データへ接続せずにデプロイ・復元確認できる。 |
-| 3. WebとAPIの並行開発 | 紹介ページとWebアプリを整備し、Google OIDC、新API、MySQLへ接続する。旧アプリは継続提供し、Google主体と既存Roomメンバーの紐付けを利用者ごとに確認する。 | ステージングでログイン、主要ユーザーフロー、同期、障害時の再試行を確認できる。 |
+| 3. WebとAPIの並行開発 | 紹介ページとWebアプリを整備し、Firebase Googleログイン、新API、D1へ接続する。旧アプリは継続提供し、既存RoomとGoogle UIDの紐付けを確認する。 | ステージングでログイン、主要ユーザーフロー、同期、障害時の再試行を確認できる。 |
 | 4. 移行リハーサル | S3のコピーから移行ツールを実行し、移行前後のRoom・メンバー・レシピ・献立・買い物項目を件数と内容で照合する。失敗・再実行・復元も試す。 | 再実行可能で、未移行・不一致データを一覧化でき、復元手順が実証される。 |
 | 5. 限定切替 | テストRoomと希望する少数Roomだけを切り替える。旧経路を残し、エラー率・同期遅延・DB負荷・費用を観測する。 | 定めた期間、データ欠損・重大障害がなく、切り戻し手順を使える。 |
 | 6. 段階拡大 | 問題がない単位から移行し、各段階で照合する。全体切替後も旧データを保管期限まで保持する。 | 全対象Roomが照合済みで、保管・削除判断が承認される。 |
@@ -89,29 +87,29 @@ User
             └─ Shopping items
 ```
 
-一つのMySQLデータベースを全Roomで共有し、`users`、`rooms`、`room_members`を分ける。レシピ、献立、買い物項目など全てのRoom配下データに`room_id`を持たせる。APIは認証されたユーザーの`room_members`を毎リクエスト確認し、異なるRoomのID混入を外部キーや複合制約でも防ぐ。
+一つのD1データベースを全Roomで共有し、`users`、`rooms`、`room_members`を分ける。初期段階では既存データ形式を活かし、Room JSONを`rooms.data_json`へ格納する。APIは認証されたFirebase UIDの`room_members`を毎リクエスト確認する。
 
-Roomごとにデータベースやスキーマを作成する方式は、接続、マイグレーション、監視、費用が増えるため現段階では採用しない。Room単位の論理分離により、低コストな単一MySQL運用と複数Roomへの参加を両立する。
+Roomごとにデータベースを作成する方式は採用しない。Room単位の論理分離により、単一D1データベースと複数Roomへの参加を両立する。検索や更新要件が固まった後、Room配下データを個別テーブルへ段階的に正規化する。
 
 アクセス権は現行仕様に合わせて`host`と`member`を基本とする。ホスト専用操作、ホスト移譲、退室、Room削除の詳細はAPI実装前に確定する。
 
-## GoogleログインとUser UUID
+## Firebase GoogleログインとユーザーID
 
-ログイン方法はGoogle OIDCによる「Googleでログイン」だけを提供する。一般GmailとGoogle Workspaceアカウントを対象とし、SAMLは使用しない。Authorization Code + PKCE、`state`、`nonce`を使い、必要なスコープは`openid email profile`に限定する。
+ログイン方法はFirebase AuthenticationのGoogleプロバイダだけを提供する。Firebase UIDをMealRoom内のユーザーIDとして使い、端末IDは作成しない。WorkerはGoogleクライアントから送られたIDトークンをFirebase公開鍵で検証し、`aud`、`iss`、`exp`、署名を確認する。
 
-MySQLでは`users`にMealRoom内部UUIDを保存し、`user_identities`に`provider: google`とGoogleの`sub`を保存する。`UNIQUE(provider, provider_subject)`で一つのGoogle主体を一つのUserへ結び付ける。メールアドレスは変更される可能性があるため、本人識別や既存ユーザーの自動統合には使用しない。
+`users.firebase_uid`を主キーとして、表示名・メール・画像URLを保存する。メールアドレスは変更される可能性があるため、本人識別や既存メンバーの自動統合には使用しない。
 
 Webは短期アクセストークンをメモリで扱い、localStorageへ保存しない。更新トークンは`Secure; HttpOnly; SameSite=Lax`のCookieでローテーションする。Cookieを使うトークン更新とログアウトではOriginを検証する。
 
-既存Roomの移行時は、名前やメールアドレスだけで既存メンバーへ自動接続しない。初回Googleログイン後、既存端末の移行用証明、Room招待、またはホスト承認によって内部User UUIDと旧member IDを一度だけ紐付ける。
+既存Roomの移行時は、名前やメールアドレスだけで既存メンバーへ自動接続しない。Room招待コードまたはホスト承認により、旧member情報とFirebase UIDを明示的に結び付ける。
 
 ## 低コスト基盤の比較方針
 
-ECSは採用しない。APIはAPI Gateway + Lambdaを第一候補とし、`api.meal-room.link/...`で提供する。業務データはMySQLに保存し、現行S3はWeb静的ファイル、移行元の保管、バックアップ/エクスポートなど用途を分けて保持する。S3を新データの第二の書き込み先にはしない。
+APIはCloudflare Workers、業務データはD1を使い、`api.meal-room.link/...`で提供する。Cloudflare Pagesで静的Webを配信する。現行S3は移行元として保持し、新データの第二の書き込み先にはしない。R2は画像やエクスポートが必要になった場合に追加する。
 
-MySQLの運用先は、AWSのマネージドMySQL（RDS等）を基本候補として、想定利用者数・Room数・同時接続・同期頻度に基づき最小構成の月額とバックアップ/可用性費用を見積もる。FirebaseはMySQLを業務データの正とする要件とは異なるため、今回の主要DB候補から外す。Google OIDCはCognito等の認証基盤で仲介し、MySQLにはMealRoom内部UserとGoogleの`sub`の対応を保持する。
+初期運用はCloudflare Free枠を目標とする。Workers/D1の行読み書き量、保存量、リクエスト数を監視し、上限到達時の挙動と有料化判断を明示する。FirebaseはGoogle認証に使い、業務データの正はD1とする。
 
-リアルタイム方式は、Lambda/APIとMySQLの構成で実現可能な通知方式と、再接続時にGETで整合を回復する方式を比較する。小規模運用では高価な常時接続基盤を急いで導入せず、まず更新イベント・バージョン管理・競合処理を固める。
+リアルタイム方式は、Worker APIのポーリングと再接続時GETで整合を回復する方式から始める。ポーリング間隔はWorkers無料枠に収まるよう現行3秒から見直し、更新イベント・バージョン管理・競合処理を固める。
 
 ## Web・同期・APIの設計要件
 

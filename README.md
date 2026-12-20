@@ -201,12 +201,12 @@ Flutterアプリ / Webブラウザ
 
 - `web/`: React、TypeScript、ViteによるWebフロントエンド。現行アプリと今後のサービスページを管理
 - `mobile/`: Webアプリを表示するiOS／Android用Flutter WebViewシェル
-- `backend/template.yaml`: S3、CloudFront、OACなどを作成するSAMテンプレート
-- `backend/src/`: 現在Webから使用していない旧Lambda API実装
+- `backend/cloudflare/`: Firebase Authenticationトークンを検証するCloudflare WorkerとD1 APIの初期実装
+- `backend/template.yaml`、`backend/src/`: 現行AWS環境の過去構成。新規デプロイには使わない
 - `docs/`: 現行要件、データアクセス仕様、データモデル
 - `asset/`: 元画像
 
-WebアプリはAPI GatewayやLambdaを経由せず、CloudFront経由でS3のRoom JSONを直接`GET`／`PUT`します。SAMテンプレートにはLambdaとHTTP APIも残っていますが、現行クライアントの通信経路では使用していません。
+現行WebアプリはCloudFront経由でS3のRoom JSONを直接`GET`／`PUT`します。新しいWorker APIにはまだ接続していません。AWSのGitHub Actionsデプロイは停止し、S3上のデータと既存サイトはRoom移行が完了するまで保持します。移行先はCloudflare Workers/D1、Firebase Authentication、Cloudflare Pagesです。詳細は[移行方針](docs/firebase-cloudflare-migration.md)と[再構築計画](docs/rebuild-plan.md)を参照してください。
 
 ## 実装済み機能
 
@@ -223,7 +223,7 @@ WebアプリはAPI GatewayやLambdaを経由せず、CloudFront経由でS3のRoo
 - CloudFront＋S3保存と、設定がない場合のローカルストレージ保存
 - 日本語UI、テーマ色`#7CB342`、スマートフォン優先レイアウト
 
-再構築の現在地と次作業は[再構築ステータス](docs/rebuild-project/rebuild-status.md)を正本とします。詳細は[要件定義](docs/rebuild-project/requirements.md)、[再構築計画](docs/rebuild-project/rebuild-plan.md)、[後継API Swagger](docs/rebuild-project/openapi.yaml)、[現行データアクセス仕様](docs/rebuild-project/api.md)、[現行データ設計](docs/rebuild-project/data-model.md)を参照してください。
+再構築の計画とデータ要件は[再構築計画](docs/rebuild-plan.md)、[現行データアクセス仕様](docs/api.md)、[現行データ設計](docs/data-model.md)を参照してください。
 
 レシピのカテゴリ別表示・検索、献立枠の設定、メンバー管理、買い物項目の並べ替えなど、一部の現行Web機能はViteのビルドプラグインで追加・差し替えています。再構築ではこれらの機能も引き継ぎ、通常のアプリケーションソースで管理する方針です。
 
@@ -233,7 +233,7 @@ WebアプリはAPI GatewayやLambdaを経由せず、CloudFront経由でS3のRoo
 - npm
 - Flutter SDK（この環境では3.44.8で確認）
 - iOS実機ビルド時はXcodeとApple IDの署名設定
-- AWS更新時はAWS CLI、AWS SAM CLI、対象リソースへの権限
+- Worker開発時はNode.js/npmとCloudflare Wrangler
 
 日本語ロケールでコマンドを実行する場合は、必要に応じて次を設定します。
 
@@ -276,56 +276,9 @@ flutter analyze
 flutter test
 ```
 
-## AWSインフラをSAMでデプロイ
+## デプロイ
 
-現時点ではSAMテンプレートが`backend/`にあるため、このディレクトリから実行します。テンプレートはS3、CloudFront、OAC、キャッシュ／CORSポリシーに加え、未使用のLambdaとHTTP APIも作成します。
-
-```bash
-cd backend
-npm ci
-npm run build
-sam build
-sam deploy --guided
-```
-
-初回以降は生成された`samconfig.toml`を確認してから、通常の`sam deploy`を使用できます。主なCloudFormation出力は次のとおりです。
-
-- `RoomBucketName`: WebファイルとRoom JSONを保存するS3バケット
-- `CloudFrontDistributionId`: キャッシュ無効化に使うDistribution ID
-- `CloudFrontUrl`: WebアプリとRoom JSONの公開URL
-- `ApiUrl`: 旧Lambda APIのURL。現行Webでは未使用
-
-Lambdaを完全に廃止する場合は、先にSAMテンプレートから`MealRoomApi`、`ApiFunction`、`ApiUrl`を削除し、S3／CloudFront用テンプレートを`infra/`などへ移す想定です。
-
-## WebをS3・CloudFrontへ反映
-
-現在使用している値は次のとおりです。
-
-```bash
-ROOM_BUCKET_NAME=meal-room
-CLOUDFRONT_DISTRIBUTION_ID=E1D8RR5GS98VNY
-CLOUDFRONT_DOMAIN=dqtgmho40xu09.cloudfront.net
-```
-
-Webをビルドし、同じAWSアカウント／プロファイルでアップロードします。
-
-```bash
-cd web
-VITE_CLOUDFRONT_BASE_URL="https://${CLOUDFRONT_DOMAIN}" npm run build
-
-aws s3 sync dist/ "s3://${ROOM_BUCKET_NAME}/" \
-  --region ap-northeast-1 \
-  --profile default
-
-aws cloudfront create-invalidation \
-  --distribution-id "${CLOUDFRONT_DISTRIBUTION_ID}" \
-  --paths '/*' \
-  --profile default
-```
-
-AWSコンソール日本語表示では、CloudFrontの`Invalidations`は「無効化」です。Distributionの「最終変更日」だけでなく、作成した無効化のステータスが`完了`になるまで待ってから確認します。
-
-`aws s3 sync`の`ListObjectsV2`で`AccessDenied`になる場合、実行中のIAM PrincipalにバケットARNへの`s3:ListBucket`が必要です。アップロードには、さらに`arn:aws:s3:::meal-room/*`への`s3:PutObject`が必要です。CloudFrontのOAC用バケットポリシーはAWS CLI利用者の権限を代替しません。
+AWSのS3・CloudFront向けGitHub Actions Workflowは削除済みです。Webを`main`へマージしてもAWSへデプロイされません。Cloudflare Pages/Workersの本番デプロイWorkflowは、ステージング接続とRoomデータ移行手順が整ってから追加します。現在の状態は[Web/APIデプロイ移行](docs/web-deployment.md)に記録しています。
 
 ## Flutterアプリを起動
 
@@ -368,4 +321,4 @@ flutter run -d <iPhoneのデバイスID> --release \
 - 変更は同期ボタンを押すまで端末内に保持し、同期直前に最新Roomへ差分統合します。ただしS3直接PUTに競合検査はなく、完全に同時の更新は後勝ちです。
 - `rooms/index.json`には招待コードとRoom IDの対応が含まれます。
 - CloudFront URLを知るクライアントは、現在のバケットポリシーで許可された`rooms/*`を更新できます。
-- 一般公開する場合は、Cognitoなどの認証と、認可・競合制御を行うAPI層への移行が必要です。
+- 移行完了までは、現在のS3/CloudFront保存経路の認証・認可に制約があります。Cloudflare Workerへの切替後はFirebase AuthenticationとRoom単位のメンバーシップ確認を使います。
