@@ -118,6 +118,8 @@ dist
 
 # Firebase cache directory
 .firebase/
+backend/cloudflare/.dev.vars
+backend/cloudflare/.wrangler/
 
 # TernJS port file
 .tern-port

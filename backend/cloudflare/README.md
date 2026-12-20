@@ -13,16 +13,17 @@ The existing Room document is retained as JSON in D1 for the first migration ste
 ## Configure and run
 
 1. Create a Firebase project and enable Google sign-in in Firebase Authentication.
-2. Create a D1 database and replace the ID and Firebase project ID in `wrangler.toml`.
-3. Apply the initial migration and run the Worker locally:
+2. Create a development D1 database and set its ID and Firebase project ID in `wrangler.toml`.
+3. Copy `.dev.vars.example` to `.dev.vars` for the local web origin, apply the initial migration, and run the Worker locally:
 
    ```sh
    npm install
+   cp .dev.vars.example .dev.vars
    npm run db:local
    npm run dev
    ```
 
-4. Set `ALLOWED_ORIGIN` to the exact web origin before deployment. Keep development and production databases separate.
+4. Set `ALLOWED_ORIGIN` to the exact web origin before deployment. Keep development and production databases separate. For local web development, set `VITE_API_BASE_URL` and Firebase Web app values in the ignored `web/.env.local` file.
 
 ## Initial routes
 
@@ -33,4 +34,4 @@ The existing Room document is retained as JSON in D1 for the first migration ste
 - `GET /v1/rooms/:roomId`: read a Room only as a member
 - `PUT /v1/rooms/:roomId`: update a Room with `{ "expectedVersion": n, "data": { ... } }`
 
-All `/v1` routes require `Authorization: Bearer <Firebase ID token>`. The current web client is not connected to these routes yet. Migration tooling, rate limiting for invite attempts, and production deployment configuration remain separate work before switching users.
+All `/v1` routes require `Authorization: Bearer <Firebase ID token>`. The web client has an opt-in API adapter selected by `VITE_API_BASE_URL`; without that variable it keeps using the existing S3/CloudFront path. Migration tooling, rate limiting for invite attempts, and production deployment configuration remain separate work before switching users.

@@ -4,7 +4,7 @@ compatibility_date = "2026-12-20"
 
 [vars]
 # Set this to the Firebase project ID for the environment.
-FIREBASE_PROJECT_ID = "replace-with-firebase-project-id"
+FIREBASE_PROJECT_ID = "meal-room-dev-20261220"
 
 [[d1_databases]]
 binding = "DB"

@@ -1,12 +1,16 @@
 import type { Member, RoomData, UserProfile } from './types';
 import { deviceId, id, inviteCode } from './utils';
+import { currentFirebaseUser, firebaseIdToken } from './auth';
 
+const workerApiBase = import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, '');
 const cloudFrontBase =
   import.meta.env.VITE_CLOUDFRONT_BASE_URL?.replace(/\/$/, '') ??
   import.meta.env.VITE_S3_BASE_URL?.replace(/\/$/, '');
 const storageKey = (roomId: string) => `meal-room:${roomId}`;
 const roomIndexPath = '/rooms/index.json';
 const userStorageKey = (currentDeviceId: string) => `meal-room-user:${currentDeviceId}`;
+const isWorkerApi = () => Boolean(workerApiBase);
+const currentIdentityId = () => isWorkerApi() ? currentFirebaseUser()?.uid ?? '' : deviceId();
 
 export interface Session { roomId: string; memberId: string; }
 
@@ -60,12 +64,14 @@ function localizedHttpError(status: number, responseText: string) {
 }
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const token = isWorkerApi() ? await firebaseIdToken() : undefined;
   const res = await fetch(url, {
     cache: 'no-store',
     ...init,
     headers: {
       Accept: 'application/json',
       ...(init?.body ? { 'Content-Type': 'application/json; charset=utf-8' } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(init?.headers || {}),
     },
   });
@@ -119,7 +125,37 @@ export const loadSession = (): Session | null => {
 export const clearSession = () => localStorage.removeItem('meal-room-session');
 
 export async function getUserProfile(): Promise<UserProfile | null> {
-  const currentDeviceId = deviceId();
+  const identityId = currentIdentityId();
+  if (isWorkerApi()) {
+    if (!identityId || !workerApiBase) return null;
+    try {
+      const response = await requestJson<{
+        user: { id: string; displayName: string; email?: string | null };
+        rooms: Array<{ id: string; name: string; role: 'host' | 'member'; joinedAt: string }>;
+      }>(`${workerApiBase}/v1/me`);
+      const cached = readCachedProfile(identityId);
+      const now = new Date().toISOString();
+      return {
+        schemaVersion: 1,
+        deviceId: response.user.id,
+        name: cached?.name || response.user.displayName || response.user.email || 'MealRoomユーザー',
+        rooms: response.rooms.map((room) => ({
+          roomId: room.id,
+          memberId: cached?.rooms.find((entry) => entry.roomId === room.id)?.memberId ?? '',
+          name: room.name,
+          role: room.role,
+          joinedAt: room.joinedAt,
+          updatedAt: now,
+        })),
+        createdAt: cached?.createdAt ?? now,
+        updatedAt: now,
+      };
+    } catch {
+      throw new Error('FirebaseログインまたはWorker APIへの接続を確認してください');
+    }
+  }
+
+  const currentDeviceId = identityId;
   if (cloudFrontBase) {
     try {
       return normalizeUserProfile(await requestJson<UserProfile>(userUrl(currentDeviceId)));
@@ -140,7 +176,9 @@ export async function getUserProfile(): Promise<UserProfile | null> {
 }
 
 async function putUserProfile(profile: UserProfile) {
-  if (cloudFrontBase) {
+  if (isWorkerApi()) {
+    localStorage.setItem(userStorageKey(profile.deviceId), JSON.stringify(profile));
+  } else if (cloudFrontBase) {
     await requestJson(userUrl(profile.deviceId), { method: 'PUT', body: JSON.stringify(profile) });
   } else {
     localStorage.setItem(userStorageKey(profile.deviceId), JSON.stringify(profile));
@@ -151,7 +189,13 @@ async function putUserProfile(profile: UserProfile) {
 export async function registerUser(name: string): Promise<UserProfile> {
   const normalizedName = name.trim();
   if (!normalizedName) throw new Error('ユーザーネームを入力してください');
-  const currentDeviceId = deviceId();
+  const currentDeviceId = currentIdentityId();
+  if (isWorkerApi()) {
+    const current = await getUserProfile();
+    if (!current) throw new Error('Googleでログインしてください。');
+    const profile = { ...current, name: normalizedName, updatedAt: new Date().toISOString() };
+    return putUserProfile(profile);
+  }
   const current = await getUserProfile();
   const now = new Date().toISOString();
   return putUserProfile({
@@ -189,13 +233,26 @@ async function rememberRoom(data: RoomData, member: Member) {
 }
 
 export async function rememberCurrentRoom(data: RoomData, memberId: string) {
-  const currentDeviceId = deviceId();
+  const currentDeviceId = currentIdentityId();
   const member = data.members.find((candidate) => candidate.id === memberId && candidate.deviceId === currentDeviceId)
     ?? data.members.find((candidate) => candidate.deviceId === currentDeviceId);
   if (member) await rememberRoom(data, member);
 }
 
 export async function createRoom(roomName: string, memberName: string): Promise<{data: RoomData; session: Session}> {
+  if (isWorkerApi() && workerApiBase) {
+    const result = await requestJson<{ room: WorkerRoomDocument; inviteCode: string }>(`${workerApiBase}/v1/rooms`, {
+      method: 'POST', body: JSON.stringify({ name: roomName }),
+    });
+    const data = normalizeWorkerRoom(result.room);
+    const member = data.members.find((candidate) => candidate.deviceId === currentIdentityId());
+    if (!member) throw new Error('作成したRoomのメンバー情報を取得できませんでした');
+    await rememberRoom(data, member);
+    const session = { roomId: data.room.id, memberId: member.id };
+    saveSession(session);
+    return { data, session };
+  }
+
   if (cloudFrontBase) {
     const now = new Date().toISOString();
     const memberId = id('member');
@@ -241,6 +298,19 @@ export async function createRoom(roomName: string, memberName: string): Promise<
 }
 
 export async function joinRoom(code: string, memberName: string): Promise<{data: RoomData; session: Session}> {
+  if (isWorkerApi() && workerApiBase) {
+    const result = await requestJson<{ room: WorkerRoomDocument; version?: number }>(`${workerApiBase}/v1/rooms/join`, {
+      method: 'POST', body: JSON.stringify({ inviteCode: code.toUpperCase() }),
+    });
+    const data = normalizeWorkerRoom(result.room, result.version);
+    const member = data.members.find((candidate) => candidate.deviceId === currentIdentityId());
+    if (!member) throw new Error('参加したRoomのメンバー情報を取得できませんでした');
+    await rememberRoom(data, member);
+    const session = { roomId: data.room.id, memberId: member.id };
+    saveSession(session);
+    return { data, session };
+  }
+
   if (cloudFrontBase) {
     const entries = await readRoomIndex();
     const target = entries.find((entry) => entry.inviteCode === code.toUpperCase());
@@ -287,7 +357,7 @@ export async function joinRoom(code: string, memberName: string): Promise<{data:
 
 export async function enterRoom(roomId: string, memberId: string): Promise<{data: RoomData; session: Session}> {
   const data = await getRoom(roomId);
-  const currentDeviceId = deviceId();
+  const currentDeviceId = currentIdentityId();
   const member = data.members.find((candidate) => candidate.id === memberId && candidate.deviceId === currentDeviceId)
     ?? data.members.find((candidate) => candidate.deviceId === currentDeviceId);
   if (!member) throw new Error('この端末のメンバー情報がRoomに見つかりません');
@@ -298,6 +368,11 @@ export async function enterRoom(roomId: string, memberId: string): Promise<{data
 }
 
 export async function getRoom(roomId: string): Promise<RoomData> {
+  if (isWorkerApi() && workerApiBase) {
+    const result = await requestJson<{ room: WorkerRoomDocument; version?: number }>(`${workerApiBase}/v1/rooms/${encodeURIComponent(roomId)}`);
+    return normalizeWorkerRoom(result.room, result.version);
+  }
+
   if (cloudFrontBase) {
     try {
       return normalizeRoomData(await requestJson<RoomData>(roomUrl(roomId)));
@@ -312,6 +387,15 @@ export async function getRoom(roomId: string): Promise<RoomData> {
 }
 
 export async function putRoom(data: RoomData): Promise<RoomData> {
+  if (isWorkerApi() && workerApiBase) {
+    const next = { ...data, version: data.version + 1 };
+    await requestJson<{ version: number }>(`${workerApiBase}/v1/rooms/${encodeURIComponent(data.room.id)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ expectedVersion: data.version, data: next }),
+    });
+    return next;
+  }
+
   if (cloudFrontBase) {
     const next = { ...data, version: data.version + 1 };
     await requestJson(roomUrl(data.room.id), { method: 'PUT', body: JSON.stringify(next) });
@@ -347,4 +431,38 @@ function normalizeUserProfile(profile: UserProfile): UserProfile {
     deviceId: deviceId(),
     rooms: Array.isArray(profile.rooms) ? profile.rooms : [],
   };
+}
+
+interface WorkerRoomDocument {
+  schemaVersion?: number;
+  version?: number;
+  room: RoomData['room'];
+  members: Array<Omit<Member, 'deviceId'> & { deviceId?: string; userId?: string }>;
+  recipes?: RoomData['recipes'];
+  mealPlans?: RoomData['mealPlans'];
+  shoppingItems?: RoomData['shoppingItems'];
+}
+
+function normalizeWorkerRoom(document: WorkerRoomDocument, responseVersion?: number): RoomData {
+  return normalizeRoomData({
+    schemaVersion: 1,
+    version: responseVersion ?? document.version ?? 1,
+    room: document.room,
+    members: document.members.map((member) => ({
+      ...member,
+      deviceId: member.userId ?? member.deviceId ?? '',
+    })),
+    recipes: document.recipes ?? [],
+    mealPlans: document.mealPlans ?? [],
+    shoppingItems: document.shoppingItems ?? [],
+  });
+}
+
+function readCachedProfile(identityId: string): UserProfile | null {
+  try {
+    const raw = localStorage.getItem(userStorageKey(identityId));
+    return raw ? normalizeUserProfile(JSON.parse(raw) as UserProfile) : null;
+  } catch {
+    return null;
+  }
 }

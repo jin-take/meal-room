@@ -7,11 +7,16 @@ import type { MealPlan, MealSlot, Recipe, RoomData, ShoppingItem, UserProfile } 
 import { id, normalizeIngredient } from './utils';
 import { hasRoomChanges, mergeRoomData } from './sync';
 import { ShoppingList } from './ShoppingList';
+import { currentFirebaseUser, isFirebaseConfigured, observeAuth, signInWithGoogle, signOutFromFirebase } from './auth';
+import type { User } from 'firebase/auth';
 
 type Tab = 'home' | 'recipes' | 'calendar' | 'shopping' | 'room';
 const slotLabels: Record<MealSlot, string> = { breakfast: '朝', lunch: '昼', dinner: '夜' };
 
 export function App() {
+  const workerMode = Boolean(import.meta.env.VITE_API_BASE_URL?.trim());
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(() => currentFirebaseUser());
+  const [authReady, setAuthReady] = useState(() => !workerMode || !isFirebaseConfigured);
   const [session, setSession] = useState<Session | null>(loadSession());
   const [data, setData] = useState<RoomData | null>(null);
   const [tab, setTab] = useState<Tab>('home');
@@ -23,6 +28,19 @@ export function App() {
   const savingRef = useRef(false);
   const revisionRef = useRef(0);
   const rememberedSessionRef = useRef('');
+
+  useEffect(() => {
+    if (!workerMode || !isFirebaseConfigured) return;
+    return observeAuth((user) => {
+      setFirebaseUser(user);
+      setAuthReady(true);
+      if (!user) {
+        clearSession();
+        setSession(null);
+        setData(null);
+      }
+    });
+  }, [workerMode]);
 
   const receiveRemote = useCallback((remote: RoomData) => {
     if (savingRef.current) return;
@@ -129,7 +147,10 @@ export function App() {
   };
 
   const ready = (d:RoomData,s:Session) => { baseDataRef.current=d; currentDataRef.current=d; rememberedSessionRef.current=`${s.roomId}:${s.memberId}`; setData(d); setSession(s); setDirty(false); };
-  if (!session) return <Welcome onReady={ready} error={error} />;
+  if (workerMode && !isFirebaseConfigured) return <AuthSetupRequired />;
+  if (workerMode && !authReady) return <LoadingScreen />;
+  if (workerMode && !firebaseUser) return <GoogleSignInScreen />;
+  if (!session) return <Welcome onReady={ready} error={error} onSignOut={workerMode ? signOutFromFirebase : undefined} />;
   if (!data) return <LoadingScreen/>;
 
   return <div className="app-shell">
@@ -153,11 +174,22 @@ export function App() {
   </div>;
 }
 
+function AuthSetupRequired() {
+ return <div className="welcome"><div className="welcome-card"><div className="brand-mark"><img src="./icon-meal-room-transparent.png" alt="MealRoom"/></div><span className="eyebrow">CONFIGURATION</span><h1>Firebaseの設定が必要です</h1><p>Firebase Webアプリの設定値を環境変数へ登録してから、もう一度開いてください。</p></div></div>;
+}
+
+function GoogleSignInScreen() {
+ const [busy,setBusy]=useState(false);
+ const [localError,setLocalError]=useState('');
+ const signIn=async()=>{if(busy)return;setBusy(true);setLocalError('');try{await signInWithGoogle()}catch(error){setLocalError(error instanceof Error?error.message:'Googleログインに失敗しました')}finally{setBusy(false)}};
+ return <div className="welcome"><div className="welcome-card"><div className="brand-mark"><img src="./icon-meal-room-transparent.png" alt="MealRoom"/></div><span className="eyebrow">WELCOME TO MEALROOM</span><h1>Googleでログイン</h1><p>Roomのデータを安全に使うため、Googleアカウントでログインしてください。</p>{localError&&<p className="form-error">{localError}</p>}<button className="primary" onClick={()=>void signIn()} disabled={busy}>{busy?'ログイン中…':'Googleでログイン'}</button></div></div>;
+}
+
 function LoadingScreen() {
  return <div className="welcome"><div className="welcome-card loading-card"><div className="brand-mark"><img src="./icon-meal-room-transparent.png" alt="MealRoom"/></div><span className="eyebrow">MEALROOM</span><h1>Roomを読み込んでいます</h1><p>少しだけお待ちください。</p><div className="loading-line"/></div></div>
 }
 
-function Welcome({onReady, error}:{onReady:(d:RoomData,s:Session)=>void; error:string}) {
+function Welcome({onReady, error, onSignOut}:{onReady:(d:RoomData,s:Session)=>void; error:string; onSignOut?:()=>Promise<void>}) {
  const [profile,setProfile]=useState<UserProfile|null>();
  const [mode,setMode]=useState<'rooms'|'create'|'join'>('rooms');
  const [name,setName]=useState('');
@@ -177,6 +209,7 @@ function Welcome({onReady, error}:{onReady:(d:RoomData,s:Session)=>void; error:s
  const rooms=[...profile.rooms].sort((left,right)=>right.updatedAt.localeCompare(left.updatedAt));
  return <div className="welcome"><div className="welcome-card room-home">
   <div className="profile-head"><div className="user-avatar"><UserRound size={24}/></div><div><span className="eyebrow">YOUR ROOMS</span><h1>{profile.name}さんのRoom</h1></div></div>
+  {onSignOut&&<button className="back-button" onClick={()=>void onSignOut()}>Googleアカウントからログアウト</button>}
   {mode==='rooms'&&<><p>以前参加したRoomへ戻るか、新しいRoomをはじめられます。</p><div className="room-history">{rooms.length===0&&<div className="empty">参加したRoomはまだありません。</div>}{rooms.map(room=><button className="room-entry" key={room.roomId} onClick={()=>void open(room.roomId,room.memberId)} disabled={busy}><div><strong>{room.name}</strong><span>{room.role==='host'?'ホスト':'メンバー'} · {format(parseISO(room.joinedAt),'yyyy年M月d日')}から参加</span></div><ChevronRight size={20}/></button>)}</div><div className="room-actions"><button className="primary" onClick={()=>changeMode('create')}><Plus size={18}/>Roomを作る</button><button className="ghost" onClick={()=>changeMode('join')}><Users size={18}/>招待コードで参加</button></div></>}
   {mode!=='rooms'&&<><button className="back-button" onClick={()=>changeMode('rooms')}><ArrowLeft size={17}/>Room一覧へ戻る</button><div className="room-form"><h2>{mode==='create'?'新しいRoomを作る':'Roomに参加する'}</h2>{mode==='create'?<label>Room名<input autoFocus value={roomName} onChange={event=>setRoomName(event.target.value)} onKeyDown={event=>event.key==='Enter'&&void submit()} placeholder="例：わが家"/></label>:<label>招待コード<input autoFocus value={code} maxLength={6} onChange={event=>setCode(event.target.value.toUpperCase())} onKeyDown={event=>event.key==='Enter'&&void submit()} placeholder="ABC123"/></label>}<button className="primary" onClick={()=>void submit()} disabled={busy||mode==='join'&&!code.trim()}>{busy?'準備中…':mode==='create'?'Roomをはじめる':'Roomに参加する'}</button></div></>}
   {(localError||error)&&<p className="form-error">{localError||error}</p>}
